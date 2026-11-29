@@ -20,39 +20,45 @@ you.
 
 The driver only knew the radio's transmit bands (136-174 and 400-480 MHz), so CHIRP
 refused anything below 136 MHz. Your files also showed that the radio itself is fine with
-airband: the channels you made with the Baofeng software are there, and the driver
-displayed them wrongly as FM with a split to 400 MHz. The Baofeng software makes every
-channel from 100 to 136 MHz an AM receive-only channel, and it stores 400.000 MHz as a
-placeholder transmit frequency.
+airband: the channels you made with the Baofeng software are there, but the driver
+displayed them wrongly as FM with a split to 400 MHz.
 
-I've put a fixed driver on GitHub. It accepts 100-136 MHz, shows those channels as AM with
-transmit off, and writes them the way the Baofeng software does. As an extra safety
-measure it also turns on "Forbid TX" for channels that CHIRP puts in the airband. My
-radio and programming laptop aren't with me at the moment, so I can't try it on a real
-radio myself. Could you test it for me?
+I've put a fixed driver on GitHub. It accepts 100-136 MHz as AM receive-only channels,
+stored the way the Baofeng software stores them, and turns on "Forbid TX" for airband
+channels CHIRP creates. My radio isn't with me at the moment, so could you test it for
+me?
 
-1. Keep a copy of your current image (you already have one saved), so you can go back.
-2. Download the driver file (right-click, Save link as):
-   https://raw.githubusercontent.com/chaffed/CHiRP-DM32UV-Support/airband/driver/baofeng_dm32uv.py
-   It must be saved as `baofeng_dm32uv.py`, not `.txt`.
-3. In CHIRP, turn on Help → Developer Mode and restart CHIRP.
-4. File → Load Module, and pick the file you saved. CHIRP warns that you're loading a
-   module; that's expected. The module stays loaded until you close CHIRP, so repeat
-   this step each time you start CHIRP for testing.
-5. Download from the radio. Your existing airband channels should now show mode AM and
-   duplex "off" instead of FM and "split".
-6. Open the US Aviation list again and copy a few channels (121.500 Guard is a good one)
-   into empty rows of the DM-32UV tab. If CHIRP warns that the radio only receives
-   below 136 MHz, that's expected; accept it and the channels should go in as AM.
-7. Add the new channels to a zone on the Banks tab (the radio only shows channels that
-   are in a zone), then upload to the radio.
-8. On the radio, check that a pasted channel shows up, receives AM (tower, ATIS or ground
-   traffic), and that your own airband channels still work as before.
-9. Optional, only if you're comfortable with it: on one of the pasted channels, tap PTT
-   for a moment. The radio should refuse to transmit, because "Forbid TX" is on. Please
-   don't try PTT on the channels made with the Baofeng software.
+Fixed driver: https://github.com/chaffed/CHiRP-DM32UV-Support/tree/airband
 
-Whether it works or not, please do Help → Report or update a bug → Existing bug NNNNN
+**Download**
+
+1. On that page, open the `driver` folder and click `baofeng_dm32uv.py`.
+2. Click the download button (the arrow icon, "Download raw file") at the top right of
+   the file. Keep the name `baofeng_dm32uv.py`.
+
+**Load it in CHIRP**
+
+1. Help → Developer Mode, then restart CHIRP.
+2. File → Load Module, and pick the downloaded file. CHIRP warns about loading a module;
+   that's expected. Repeat this each time you start CHIRP, as it's only loaded until
+   CHIRP closes.
+
+**Test**
+
+Keep a copy of your current image first, so you can go back.
+
+1. Download from the radio. Your existing airband channels should now show AM and
+   duplex "off".
+2. Copy a few channels from the US Aviation list (121.500 Guard is a good one) into empty
+   rows. If CHIRP warns that the radio only receives below 136 MHz, accept it.
+3. Add them to a zone on the Banks tab (the radio only shows channels in a zone), then
+   upload.
+4. On the radio, check the new channels receive AM (tower, ATIS, ground) and your own
+   airband channels still work.
+5. Optional: on a new channel, tap PTT briefly; the radio should refuse to transmit.
+   Please don't try PTT on the channels made with the Baofeng software.
+
+Whatever the result, please do Help → Report or update a bug → Existing bug NNNNN
 afterwards, so I get the log and the image.
 
 One more thing from your files: your radio has firmware DM32.01.01.046, and I developed
