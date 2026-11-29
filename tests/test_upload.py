@@ -1063,3 +1063,63 @@ assert bm.get_mappings()[0].get_name() == orig[:4], bm.get_mappings()[0].get_nam
 assert r41._zone_list()[0][0] == orig[:4]
 r41.get_settings()      # the zone list on the Settings tab reads names too
 print('OK: names stop at the first NUL, stale tails are dropped')
+
+
+# 42. Airband (#chirpmyradio report, 2026-11-28): the CPS treats an RX
+#     frequency from 100 MHz up to 136 MHz as AM, receive only, with no AM
+#     bit in the record and 400.000 MHz stored as the TX frequency. Pasting
+#     from CHIRP's aviation list was refused as out of range.
+from chirp import import_logic  # noqa: E402
+r42 = download(flash, 42)
+src = chirp_common.Memory(0)
+src.freq, src.name, src.mode, src.duplex, src.offset = (
+    121500000, 'VHF Guard', 'AM', '', 600000)
+src.tuning_step = 5.0
+src.power = chirp_common.PowerLevel('50W', watts=50)
+csv_rf = chirp_common.RadioFeatures()
+csv_rf.valid_modes = ['FM', 'NFM', 'AM', 'DMR']
+csv_rf.valid_bands = [(0, 2000000000)]
+pasted = import_logic.import_mem(r42, csv_rf, src, overrides={'number': 50})
+assert not [m for m in r42.validate_memory(pasted)
+            if isinstance(m, chirp_common.ValidationError)]
+r42.set_memory(pasted)
+got = r42.get_memory(50)
+assert (got.freq, got.mode, got.duplex, got.offset) == (
+    121500000, 'AM', 'off', 0), got
+_m = r42._chan(50)
+assert _m.txfreq.get_raw() == b'\x00\x00\x00\x40'     # 400.000 MHz, as the CPS
+assert int(_m.chtype) == 0 and _m.wide and _m.forbid_tx
+assert not r42.validate_memory(got)
+
+# A channel as the CPS writes it (Forbid TX off) reads as AM and survives
+# a get/set round trip unchanged.
+cps = bytes.fromhex('47454720544f57455200000000000000' '00008311' '00000040'
+                    '0080000030000000' '00ffffffff000000' '0000000000000000')
+r42._chan(51).set_raw(cps)
+r42._memobj.ch_count = max(r42._count(), 51)
+got = r42.get_memory(51)
+assert (got.freq, got.mode, got.duplex, got.name) == (
+    118300000, 'AM', 'off', 'GEG TOWER'), got
+r42.set_memory(got)
+assert r42._chan(51).get_raw() == cps
+
+# An FM channel retuned into the airband in the GUI (its extras still say
+# Forbid TX off) becomes receive only; tuned back out, Forbid TX clears.
+fm = r42.get_memory(1)
+assert fm.mode == 'FM' and not r42._chan(1).forbid_tx
+fm.freq = 123100000
+assert [str(m) for m in r42.validate_memory(fm)] == [
+    'Below 136 MHz the radio only receives, in AM']
+r42.set_memory(fm)
+assert r42._chan(1).forbid_tx and r42.get_memory(1).mode == 'AM'
+back = r42.get_memory(1)
+back.freq, back.mode, back.duplex = 146520000, 'FM', ''
+r42.set_memory(back)
+got = r42.get_memory(1)
+assert (got.mode, got.duplex) == ('FM', '') and not r42._chan(1).forbid_tx
+got.mode = 'AM'
+assert [str(m) for m in r42.validate_memory(got)] == [
+    'AM is only used below 136 MHz']
+n42, writes, radio = upload(r42, flash, 4242)
+assert n42 >= 1 and writes
+print('OK: airband channels are AM, receive only, as the CPS writes them')

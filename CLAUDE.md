@@ -126,6 +126,14 @@ as `Fixes #NNNN`.
    parsing are unchanged. Found and fixed on the way: names must be cut at the first NUL
    (the CPS leaves stale bytes after it; `_cut()`, test 41). Upload on .048 not checked.
    The reporter's image and trace are personal data: scratchpad only, never in the repo.
+7. Airband (2026-11-29): a user's paste from CHIRP's aviation list was refused (driver
+   had no 100-136 MHz band, no AM). From the CPS: AM receive only for RX 100-136 MHz, no
+   AM bit, TX stored as 400.000 MHz, allowed only if bit 0x04 of V-blob byte 0x20 is set
+   (PROTOCOL.md "Airband"). Driver patched (AM, TX off, Forbid TX on channels CHIRP moves
+   into the airband; test 42) but **not checked on a radio**: hardware out of reach, so
+   the reporter is asked to test (`docs/upstream/issue_airband.md`). Open: does the
+   firmware refuse PTT on airband channels? Not yet upstream; the `_cut()` fix (item 6)
+   isn't upstream either, and upstream's zone-rename fix `97e61a6` isn't in this repo.
 
 ## Firmware notes
 

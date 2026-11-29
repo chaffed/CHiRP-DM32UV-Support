@@ -1048,6 +1048,14 @@ POWER_LEVELS = [chirp_common.PowerLevel('Low', watts=1),
                 chirp_common.PowerLevel('Middle', watts=2.5),
                 chirp_common.PowerLevel('High', watts=5)]
 STEPS = [2.5, 5.0, 6.25, 10.0, 12.5, 25.0, 50.0, 100.0]
+# Airband: the CPS makes a channel AM, receive only, when its RX frequency
+# is 100 MHz or more and below 136 MHz (0x4a39fa, 0x416b14); there is no AM
+# bit in the record. It accepts such an RX frequency only if the radio's
+# 'V 00 00 40 0D' reply has bit 0x04 set in byte 0x20 (0x4726e0; the
+# "AM airband" box in its hidden model-info dialog), and stores 400.000
+# MHz, its fallback for an invalid frequency, as the TX frequency.
+AIRBAND = (100000000, 135999990)        # frequencies are stored to 10 Hz
+AIRBAND_TX = 400000000
 
 
 # --- Serial link ------------------------------------------------------------
@@ -1529,13 +1537,14 @@ class DM32UV(chirp_common.CloneModeRadio):
         rf.has_dtcs_polarity = True
         rf.has_settings = True
         rf.can_odd_split = True
-        rf.valid_modes = ['FM', 'NFM', 'DMR']
+        rf.valid_modes = ['FM', 'NFM', 'DMR', 'AM']
         rf.valid_tmodes = ['', 'Tone', 'TSQL', 'DTCS', 'Cross']
         rf.valid_cross_modes = ['Tone->Tone', 'DTCS->', '->DTCS', 'Tone->DTCS',
                                 'DTCS->Tone', '->Tone', 'DTCS->DTCS']
         rf.valid_duplexes = ['', '-', '+', 'split', 'off']
         rf.valid_power_levels = POWER_LEVELS
-        rf.valid_bands = [(136000000, 174000000), (400000000, 480000000)]
+        rf.valid_bands = [AIRBAND, (136000000, 174000000),
+                          (400000000, 480000000)]
         rf.valid_tuning_steps = STEPS
         # Frequencies are stored to 10 Hz, independent of the step.
         rf.has_nostep_tuning = True
@@ -1543,6 +1552,17 @@ class DM32UV(chirp_common.CloneModeRadio):
         rf.valid_name_length = 16
         rf.valid_characters = chirp_common.CHARSET_ASCII
         return rf
+
+    def validate_memory(self, mem):
+        msgs = super().validate_memory(mem)
+        airband = chirp_common.in_range(mem.freq, [AIRBAND])
+        if airband and (mem.mode != 'AM' or mem.duplex != 'off'):
+            msgs.append(chirp_common.ValidationWarning(
+                'Below 136 MHz the radio only receives, in AM'))
+        elif not airband and mem.mode == 'AM':
+            msgs.append(chirp_common.ValidationWarning(
+                'AM is only used below 136 MHz'))
+        return msgs
 
     def sync_in(self):
         self.pipe.timeout = LINK_TIMEOUT
@@ -2558,14 +2578,18 @@ class DM32UV(chirp_common.CloneModeRadio):
             return mem
 
         mem.freq = int(_mem.rxfreq) * 10
-        if _mem.txfreq.get_raw() == b'\xFF' * 4:
-            mem.duplex = 'off'
+        airband = chirp_common.in_range(mem.freq, [AIRBAND])
+        if airband or _mem.txfreq.get_raw() == b'\xFF' * 4:
+            # An airband channel's TX frequency is only the CPS's filler.
+            mem.duplex, mem.offset = 'off', 0
         else:
             chirp_common.split_to_offset(mem, mem.freq,
                                          int(_mem.txfreq) * 10)
         mem.name = _cut(_mem.name)
-        digital = _mem.chtype in (1, 3)
+        digital = _mem.chtype in (1, 3) and not airband
         mem.mode = 'DMR' if digital else ('FM' if _mem.wide else 'NFM')
+        if airband:
+            mem.mode = 'AM'
         mem.power = POWER_LEVELS[min(int(_mem.power), 2)]
         if _mem.step < len(STEPS):
             mem.tuning_step = STEPS[_mem.step]
@@ -2708,9 +2732,16 @@ class DM32UV(chirp_common.CloneModeRadio):
                 self._chan(gap).set_raw(b'\xFF' * CH_SIZE)
             self._memobj.ch_count = mem.number
 
+        was_airband = (
+            _mem.rxfreq.get_raw() not in (b'\xFF' * 4, b'\x00' * 4) and
+            chirp_common.in_range(int(_mem.rxfreq) * 10, [AIRBAND]))
+        airband = chirp_common.in_range(mem.freq, [AIRBAND])
         _mem.name = mem.name.ljust(16, '\x00')[:16]
         _mem.rxfreq = mem.freq // 10
-        if mem.duplex == 'off':
+        if airband:
+            # Receive only, written as the CPS writes it (see AIRBAND).
+            _mem.txfreq = AIRBAND_TX // 10
+        elif mem.duplex == 'off':
             _mem.txfreq.fill_raw(b'\xFF')
         elif mem.duplex == 'split':
             _mem.txfreq = mem.offset // 10
@@ -2721,12 +2752,12 @@ class DM32UV(chirp_common.CloneModeRadio):
         else:
             _mem.txfreq = mem.freq // 10
 
-        digital = mem.mode == 'DMR'
+        digital = mem.mode == 'DMR' and not airband
         if digital and _mem.chtype not in (1, 3):
             _mem.chtype = 1
         elif not digital and _mem.chtype not in (0, 2):
             _mem.chtype = 0
-        _mem.wide = mem.mode == 'FM'
+        _mem.wide = mem.mode == 'FM' or airband
         _mem.power = POWER_LEVELS.index(mem.power) if mem.power else 2
         if mem.tuning_step in STEPS:
             _mem.step = STEPS.index(mem.tuning_step)
@@ -2768,6 +2799,18 @@ class DM32UV(chirp_common.CloneModeRadio):
                     setattr(_mem, name, value)
             else:
                 setattr(_mem, name, int(setting.value))
+        # Not yet known whether the firmware refuses PTT on an airband
+        # channel or would transmit on the 400 MHz filler, so a channel
+        # that becomes airband here also gets Forbid TX. Channels that are
+        # already airband (e.g. made by the CPS) keep what they have, and
+        # leaving the airband clears it unless the user set it just now.
+        user_forbid = any(s.get_name() == 'forbid_tx' and
+                          shown.get('forbid_tx') != str(s.value)
+                          for s in mem.extra)
+        if airband and not was_airband:
+            _mem.forbid_tx = 1
+        elif was_airband and not airband and not user_forbid:
+            _mem.forbid_tx = 0
         self._update_tx_contact(mem.number, tx_contact, _mem.chtype in (1, 3))
 
     def _update_tx_contact(self, number, contact, digital):

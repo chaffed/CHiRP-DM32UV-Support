@@ -83,8 +83,14 @@ terminator (`52 Simplex\0Dv`), which the driver now cuts off; that is a CPS habi
 a .048 change.
 
 Real `V 00 00 40 0D` payload (64 bytes): `03 4e 2d`, then zeros, with `3f` at
-offset 0x20. Meaning unknown. (Stray `80` bytes seen at other offsets were link
-bit errors.)
+offset 0x20. (Stray `80` bytes seen at other offsets were link bit errors.) The CPS
+keeps this blob in its own buffer (`0x150c168`, filled by the worker at `0x44a7cb`)
+and reads model features from byte 0x20 through accessors at `0x472220`–`0x472846`,
+which match the checkboxes of its hidden "Model Info / Function Item" dialog. **Bit
+0x04 is "AM airband"** (control 0x3ff, member 0x84c, getter `0x4726e0`): only with it
+set does the CPS accept an airband RX frequency. A user's radio on .046 sends the same
+`3f` (2026-11-28 trace). The other bits are not mapped yet. The driver does not keep
+the blob (it isn't in the image) and allows airband on every radio.
 
 ### Serial link reliability: it was the cable
 
@@ -245,6 +251,19 @@ radio's display; *CPS* = accessor and dialog only.
 | 0x2A | byte | Unknown, 1–8 in the dialog | index 0–7 | CPS |
 | 0x2B | byte | Radio ID | 0 = default, n = radio ID n of tag 0x67 (up to 250). *Was mislabelled "TX contact" at first; the TX contact is in a separate table (see DMR lists).* | upload |
 | 0x2C | 4 bytes | VFO only: repeater offset, BCD like the frequencies | | CPS |
+
+**Airband (2026-11-29, CPS and a user's image; not checked on a radio).** There is no AM
+bit: the CPS makes a channel AM, receive only, when its RX frequency is ≥ 100.000 MHz and
+< 136.000 MHz (`0x4a39fa` channel list, `0x416b14` channel dialog: the mode list then
+holds only "AM", `IDS_CHANNELAMMODE`, and the TX fields are blank and disabled). Its RX
+check (`0x41661a`) accepts the normal bands, or 100–136 MHz only if the radio reports
+airband (V blob below). The TX check (`0x416809`) has no airband case and replaces any
+out-of-band value with the low UHF limit, so the record holds **400.000 MHz as TX**.
+Fifteen airband channels a user made with the CPS all look like this: TX `00 00 00 40`,
+channel type 0, bandwidth 25 kHz, Forbid TX off. Whether the firmware refuses PTT on such
+a channel, or would transmit on 400.000 MHz, is not known. The driver shows these
+channels as AM with TX off, and sets Forbid TX on channels that CHIRP moves into the
+airband; channels that are already airband keep what they have.
 
 **DMR lists.** From the CPS accessors and the dialogs that use them (`[RadioIdList]`,
 `[NormalContact]`, `[RxGroupList]` in the language file), checked against the test radio.
@@ -646,7 +665,10 @@ sender cannot be tested without flashing a radio; and there is no .047 file to f
 
 ## Open questions
 
-- Meanings of V2, V13 and the `V 40 0D` blob.
+- Meanings of V2, V13 and the `V 40 0D` blob (apart from the airband bit, 0x20 & 0x04).
+- Does the firmware refuse PTT on an airband channel (RX 100–136 MHz, TX 400.000 MHz as
+  the CPS writes it)? Look for the 100/136 MHz limits (10 Hz units: `0x989680`,
+  `0xcf8500`) in the firmware's TX path.
 - Cause of the bit-7 receive errors, and why the radio stops answering after some sessions.
 - What V6, V7, V8, V9 and V14 hold (voice prompts, fonts, boot image, recordings?).
 - Reply to `02` after `PROGRAM`, and everything from step 6 on (not yet tried on a real radio).
